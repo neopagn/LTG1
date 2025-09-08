@@ -39,7 +39,7 @@ try:
     sounds['miss'] = pygame.mixer.Sound('miss.mp3')  # Sound when missing
     sounds['appear'] = pygame.mixer.Sound('apear.mp3')  # Sound when zombie appears
     sounds['game_over'] = pygame.mixer.Sound('game_over.mp3')  # Game over sound
-    
+
     # Background music (optional)
     # pygame.mixer.music.load('background.mp3')
     # pygame.mixer.music.set_volume(0.3)
@@ -66,8 +66,11 @@ class Zombie:
         self.appear_time = 0
         self.duration = 2000  # 2 seconds
         self.hit = False
+        self.hit_time = 0  # Time when zombie was hit
+        self.hit_effect_duration = 300  # Show hit effect for 300ms
         self.animation_frame = 0
         self.animation_speed = 0.2
+        self.has_played_appear_sound = False
         
         # Image placeholder - replace with actual zombie image
         self.image = None
@@ -89,12 +92,17 @@ class Zombie:
             self.animation_frame += self.animation_speed
             if self.animation_frame > 4:
                 self.animation_frame = 0
+        elif self.hit:
+            # Handle hit effect - zombie disappears after hit effect duration
+            if current_time - self.hit_time > self.hit_effect_duration:
+                self.visible = False
     
     def show(self, current_time):
         if not self.visible:
             self.visible = True
             self.appear_time = current_time
             self.hit = False
+            self.hit_time = 0
             self.animation_frame = 0
             self.has_played_appear_sound = False
             
@@ -110,43 +118,62 @@ class Zombie:
     def get_hit(self):
         if self.visible and not self.hit:
             self.hit = True
+            self.hit_time = pygame.time.get_ticks()
             play_sound('hit')
             return True
         return False
     
     def draw(self, screen):
-        if self.visible and not self.hit:
+        if self.visible:
             # Draw hole
             pygame.draw.ellipse(screen, BLACK, (self.x, self.y + 60, self.width, 40))
             pygame.draw.ellipse(screen, BROWN, (self.x + 5, self.y + 65, self.width - 10, 30))
             
-            # Animation offset
-            head_y = self.y + int(self.animation_frame * 2)
-            
-            if self.image:
-                # Draw zombie image if available
-                screen.blit(self.image, (self.x, head_y))
+            if not self.hit:
+                # Animation offset for living zombie
+                head_y = self.y + int(self.animation_frame * 2)
+                
+                if self.image:
+                    # Draw zombie image if available
+                    screen.blit(self.image, (self.x, head_y))
+                else:
+                    # Draw simple zombie placeholder
+                    # Zombie head
+                    pygame.draw.circle(screen, DARK_GREEN, (self.x + 40, head_y + 40), 35)
+                    
+                    # Eyes
+                    pygame.draw.circle(screen, RED, (self.x + 30, head_y + 30), 5)
+                    pygame.draw.circle(screen, RED, (self.x + 50, head_y + 30), 5)
+                    pygame.draw.circle(screen, BLACK, (self.x + 30, head_y + 30), 2)
+                    pygame.draw.circle(screen, BLACK, (self.x + 50, head_y + 30), 2)
+                    
+                    # Mouth
+                    pygame.draw.arc(screen, BLACK, (self.x + 25, head_y + 40, 30, 20), 0, 3.14, 3)
+                    
+                    # Teeth
+                    for i in range(3):
+                        pygame.draw.polygon(screen, WHITE, [
+                            (self.x + 30 + i*8, head_y + 45),
+                            (self.x + 32 + i*8, head_y + 52),
+                            (self.x + 34 + i*8, head_y + 45)
+                        ])
             else:
-                # Draw simple zombie placeholder
-                # Zombie head
-                pygame.draw.circle(screen, DARK_GREEN, (self.x + 40, head_y + 40), 35)
+                # Show hit effect - draw explosion or "X" mark
+                current_time = pygame.time.get_ticks()
+                effect_progress = (current_time - self.hit_time) / self.hit_effect_duration
                 
-                # Eyes
-                pygame.draw.circle(screen, RED, (self.x + 30, head_y + 30), 5)
-                pygame.draw.circle(screen, RED, (self.x + 50, head_y + 30), 5)
-                pygame.draw.circle(screen, BLACK, (self.x + 30, head_y + 30), 2)
-                pygame.draw.circle(screen, BLACK, (self.x + 50, head_y + 30), 2)
-                
-                # Mouth
-                pygame.draw.arc(screen, BLACK, (self.x + 25, head_y + 40, 30, 20), 0, 3.14, 3)
-                
-                # Teeth
-                for i in range(3):
-                    pygame.draw.polygon(screen, WHITE, [
-                        (self.x + 30 + i*8, head_y + 45),
-                        (self.x + 32 + i*8, head_y + 52),
-                        (self.x + 34 + i*8, head_y + 45)
-                    ])
+                if effect_progress < 1.0:
+                    # Draw "HIT!" text
+                    hit_font = pygame.font.Font(None, 24)
+                    hit_text = hit_font.render("HIT!", True, YELLOW)
+                    text_rect = hit_text.get_rect(center=(self.x + self.width//2, self.y + self.height//2))
+                    screen.blit(hit_text, text_rect)
+                    
+                    # Draw score popup
+                    score_text = hit_font.render("+10", True, GREEN)
+                    score_y = self.y + self.height//2 - int(effect_progress * 30)  # Move up over time
+                    score_rect = score_text.get_rect(center=(self.x + self.width//2, score_y))
+                    screen.blit(score_text, score_rect)
 
 class Game:
     def __init__(self):
@@ -282,11 +309,16 @@ class Game:
         for zombie in self.zombies:
             zombie.draw(screen)
         
-        # Instructions
-        if not any(z.visible for z in self.zombies):
+        # Instructions - improved visibility
+        if not any(z.visible for z in self.zombies) and not self.game_over:
             guide_text = font_small.render("Get ready! Zombies are coming...", True, GRAY)
             guide_rect = guide_text.get_rect(center=(WIDTH//2, HEIGHT - 50))
             screen.blit(guide_text, guide_rect)
+        elif any(z.visible for z in self.zombies):
+            # Show active instruction when zombies are visible
+            active_text = font_small.render("Click the zombies quickly!", True, RED)
+            active_rect = active_text.get_rect(center=(WIDTH//2, HEIGHT - 50))
+            screen.blit(active_text, active_rect)
     
     def draw_game_over_screen(self, screen):
         # Semi-transparent overlay
